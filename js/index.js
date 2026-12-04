@@ -4,6 +4,10 @@
   // ---------- Instancia de TaskManager ----------
   // taskManager.js se carga antes que este archivo, por eso la clase ya existe.
   const taskManager = new TaskManager();
+
+  // Tarea 8: cargar lo guardado en LocalStorage y luego dibujarlo
+  taskManager.load();
+  taskManager.render();
   console.log(taskManager.tasks);
 
   // ---------- Referencias al DOM ----------
@@ -142,7 +146,7 @@
       dueDate: data.dueDate,
       reference: data.reference.trim().toUpperCase()
     });
-    taskManager.save();
+    taskManager.save();   // Tarea 8: guardar después de agregar
     taskManager.render();
     resetForm();
   });
@@ -156,19 +160,24 @@
   // ---------- Listener de click de la Lista de Tareas ----------
   // Un solo listener (delegación de eventos) para todos los botones de las tarjetas.
   taskList.addEventListener('click', (event) => {
-    // Tarea 4 · Parte 2: marcar / desmarcar como completada
-    if (event.target.classList.contains('toggle-button')) {
-      const parentTask = event.target.closest('[data-task-id]');
-      const taskId = Number(parentTask.dataset.taskId);
-      taskManager.toggleTaskStatus(taskId);
-      taskManager.save();
-      taskManager.render();
+    // Tarea 7: "Mark As Done" (botón con la clase done-button)
+    if (event.target.classList.contains('done-button')) {
+      const parentTask = event.target.closest('[data-task-id]'); // el <article> de la tarea
+      const taskId = Number(parentTask.dataset.taskId);          // data-* llega como String
+      const task = taskManager.getTaskById(taskId);              // recupera el objeto exacto
+
+      if (task) {
+        // Se conserva tu comportamiento: marcar / desmarcar
+        task.status = task.status === 'finalizada' ? 'pendiente' : 'finalizada';
+        taskManager.save();   // Tarea 8: guardar después de actualizar el estado
+        taskManager.render();
+      }
     }
 
     // Tarea 6: eliminar una tarea
     if (event.target.classList.contains('delete-button')) {
-      const parentTask = event.target.closest('[data-task-id]'); // el <article> que tiene data-task-id
-      const taskId = Number(parentTask.dataset.taskId);          // el dataset llega como texto
+      const parentTask = event.target.closest('[data-task-id]');
+      const taskId = Number(parentTask.dataset.taskId);
       taskManager.deleteTask(taskId);
       taskManager.save();
       taskManager.render();
@@ -178,6 +187,5 @@
   // ---------- Filtro de la lista ----------
   filter.addEventListener('change', () => taskManager.render());
 
-  // ---------- Render inicial ----------
-  taskManager.render();
+  // El render inicial ya se hace arriba, justo después de taskManager.load()
 })();
