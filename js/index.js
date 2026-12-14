@@ -1,48 +1,27 @@
 (() => {
   'use strict';
 
-  // ---------- Instancia de TaskManager ----------
-  // taskManager.js se carga antes que este archivo, por eso la clase ya existe.
   const taskManager = new TaskManager();
+  const $ = id => document.getElementById(id);
 
-  // Tarea 8: cargar lo guardado en LocalStorage y luego dibujarlo
+  const form = $('taskForm');
+  const taskList = $('taskList');
+  const filter = $('filter');
+  const FIELD_NAMES = ['title', 'description', 'category', 'priority', 'status', 'dueDate', 'reference'];
+  const fields = Object.fromEntries(FIELD_NAMES.map(name => [name, $(name)]));
+
+  // Acepta un CVE (CVE-2024-12345) o un ticket (SEC-102)
+  const REFERENCE_REGEX = /^(CVE-\d{4}-\d{4,}|(?!CVE-)[A-Z]{2,10}-\d{1,8})$/i;
+
+  let editingId = null; // id de la tarea en edición, o null si se está creando
+
   taskManager.load();
   taskManager.render();
-  console.log(taskManager.tasks);
+  fields.dueDate.min = localISODate();
 
-  // ---------- Referencias al DOM ----------
-  const form = document.getElementById('taskForm');
-  const fields = {
-    title: document.getElementById('title'),
-    description: document.getElementById('description'),
-    category: document.getElementById('category'),
-    priority: document.getElementById('priority'),
-    status: document.getElementById('status'),
-    dueDate: document.getElementById('dueDate'),
-    reference: document.getElementById('reference')
-  };
-  const FIELD_NAMES = Object.keys(fields);
-  const formAlert = document.getElementById('formAlert');
-  const formAlertTitle = document.getElementById('formAlertTitle');
-  const formAlertList = document.getElementById('formAlertList');
-  const taskList = document.getElementById('taskList');
-  const filter = document.getElementById('filter');
-
-  // ---------- Constantes ----------
-  const CVE_REGEX = /^CVE-\d{4}-\d{4,}$/i;
-
-  // ---------- Utilidades ----------
-  const todayISO = () => {
-    const d = new Date();
-    d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
-    return d.toISOString().split('T')[0];
-  };
-  fields.dueDate.min = todayISO();
-
-  // ---------- Validación (Tarea 3) ----------
-  // Recibe un objeto con los datos del formulario y devuelve { valid, errors }.
-  // No toca el DOM: solo decide si los datos son correctos.
-  function validFormFieldInput(data) {
+  // ---------- Validación ----------
+  // originalDate permite editar una tarea vencida sin obligar a cambiar su fecha
+  function validFormFieldInput(data, originalDate) {
     const errors = {};
     const title = (data.title || '').trim();
     const description = (data.description || '').trim();
@@ -60,74 +39,85 @@
     if (!data.status) errors.status = 'Selecciona un estado.';
 
     if (!data.dueDate) errors.dueDate = 'Debes indicar una fecha de entrega.';
-    else if (data.dueDate < todayISO()) errors.dueDate = 'La fecha de entrega no puede ser anterior a hoy.';
+    else if (data.dueDate < localISODate() && data.dueDate !== originalDate) {
+      errors.dueDate = 'La fecha de entrega no puede ser anterior a hoy.';
+    }
 
-    if (reference !== '' && !CVE_REGEX.test(reference)) errors.reference = 'El formato esperado es CVE-AAAA-NNNN.';
+    if (reference && !REFERENCE_REGEX.test(reference)) {
+      errors.reference = 'Usa CVE-AAAA-NNNN o un ticket como SEC-102.';
+    }
 
     return { valid: Object.keys(errors).length === 0, errors };
   }
 
-  // Lee los valores actuales del formulario
-  function readFormData() {
-    const data = {};
-    FIELD_NAMES.forEach(name => { data[name] = fields[name].value; });
-    return data;
-  }
+  const readFormData = () =>
+    Object.fromEntries(FIELD_NAMES.map(name => [name, fields[name].value.trim()]));
 
-  // Pinta un campo en verde o rojo según el resultado
+  const validate = () =>
+    validFormFieldInput(readFormData(), taskManager.getTaskById(editingId)?.dueDate);
+
   function paintField(name, errors) {
     const input = fields[name];
-    const message = errors[name];
-    input.classList.toggle('is-invalid', Boolean(message));
-    input.classList.toggle('is-valid', !message && input.value.trim() !== '');
-    if (message) document.getElementById(`${name}Error`).textContent = message;
+    input.classList.toggle('is-invalid', Boolean(errors[name]));
+    input.classList.toggle('is-valid', !errors[name] && input.value.trim() !== '');
+    if (errors[name]) $(`${name}Error`).textContent = errors[name];
   }
 
-  // Muestra la alerta de Bootstrap con la lista de errores
   function showAlert(errors) {
     const messages = Object.values(errors);
-    formAlertTitle.textContent = messages.length === 1
+    $('formAlertTitle').textContent = messages.length === 1
       ? 'Hay 1 dato por corregir:'
       : `Hay ${messages.length} datos por corregir:`;
-    formAlertList.replaceChildren(...messages.map(msg => {
+    $('formAlertList').replaceChildren(...messages.map(msg => {
       const li = document.createElement('li');
       li.textContent = msg;
       return li;
     }));
-    formAlert.classList.remove('d-none');
-  }
-  function hideAlert() {
-    formAlert.classList.add('d-none');
-    formAlertList.replaceChildren();
+    $('formAlert').classList.toggle('d-none', messages.length === 0);
   }
 
-  function clearValidation() {
-    Object.values(fields).forEach(f => f.classList.remove('is-valid', 'is-invalid'));
-    hideAlert();
-  }
-
-  // Validación en vivo: al editar un campo se revisa ese campo,
-  // y si la alerta está visible, se actualiza (o se oculta si ya todo es válido).
-  function validateLive(name) {
-    const { errors } = validFormFieldInput(readFormData());
-    paintField(name, errors);
-    if (!formAlert.classList.contains('d-none')) {
-      if (Object.keys(errors).length > 0) showAlert(errors);
-      else hideAlert();
-    }
-  }
   FIELD_NAMES.forEach(name => {
     const input = fields[name];
     const eventName = (input.tagName === 'SELECT' || input.type === 'date') ? 'change' : 'input';
-    input.addEventListener(eventName, () => validateLive(name));
+    input.addEventListener(eventName, () => {
+      const { errors } = validate();
+      paintField(name, errors);
+      if (!$('formAlert').classList.contains('d-none')) showAlert(errors);
+    });
   });
 
-  // ---------- Envío del formulario (agregar tarea) ----------
-  form.addEventListener('submit', (e) => {
-    e.preventDefault();
+  // ---------- Modo crear / editar ----------
+  function setMode(id) {
+    editingId = id;
+    const editing = id !== null;
+    $('formTitle').textContent = editing ? '[ Editar tarea ]' : '[ Nueva tarea ]';
+    $('btnSubmit').textContent = editing ? 'Guardar cambios' : '+ Agregar tarea';
+    $('btnReset').textContent = editing ? 'Cancelar' : 'Limpiar';
+  }
 
-    const data = readFormData();
-    const { valid, errors } = validFormFieldInput(data);
+  function startEdit(task) {
+    form.reset();
+    FIELD_NAMES.forEach(name => { fields[name].value = task[name] || ''; });
+    setMode(task.id);
+    form.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    fields.title.focus({ preventScroll: true });
+  }
+
+  // "Limpiar", "Cancelar" y form.reset() vuelven al modo crear
+  form.addEventListener('reset', () => {
+    setMode(null);
+    FIELD_NAMES.forEach(name => fields[name].classList.remove('is-valid', 'is-invalid'));
+    showAlert({});
+  });
+
+  function saveAndRender() {
+    taskManager.save();
+    taskManager.render();
+  }
+
+  form.addEventListener('submit', event => {
+    event.preventDefault();
+    const { valid, errors } = validate();
     FIELD_NAMES.forEach(name => paintField(name, errors));
 
     if (!valid) {
@@ -136,56 +126,41 @@
       return;
     }
 
-    hideAlert();
-    taskManager.addTask({
-      title: data.title.trim(),
-      description: data.description.trim(),
-      category: data.category,
-      priority: data.priority,
-      status: data.status,
-      dueDate: data.dueDate,
-      reference: data.reference.trim().toUpperCase()
-    });
-    taskManager.save();   // Tarea 8: guardar después de agregar
-    taskManager.render();
-    resetForm();
-  });
+    const data = readFormData();
+    data.reference = data.reference.toUpperCase();
 
-  function resetForm() {
+    if (editingId === null) taskManager.addTask(data);
+    else taskManager.updateTask(editingId, data);
+
+    filter.value = 'todas'; // así la tarea guardada siempre queda a la vista
+    saveAndRender();
     form.reset();
-    clearValidation();
-  }
-  form.addEventListener('reset', () => setTimeout(clearValidation, 0));
-
-  // ---------- Listener de click de la Lista de Tareas ----------
-  // Un solo listener (delegación de eventos) para todos los botones de las tarjetas.
-  taskList.addEventListener('click', (event) => {
-    // Tarea 7: "Mark As Done" (botón con la clase done-button)
-    if (event.target.classList.contains('done-button')) {
-      const parentTask = event.target.closest('[data-task-id]'); // el <article> de la tarea
-      const taskId = Number(parentTask.dataset.taskId);          // data-* llega como String
-      const task = taskManager.getTaskById(taskId);              // recupera el objeto exacto
-
-      if (task) {
-        // Se conserva tu comportamiento: marcar / desmarcar
-        task.status = task.status === 'finalizada' ? 'pendiente' : 'finalizada';
-        taskManager.save();   // Tarea 8: guardar después de actualizar el estado
-        taskManager.render();
-      }
-    }
-
-    // Tarea 6: eliminar una tarea
-    if (event.target.classList.contains('delete-button')) {
-      const parentTask = event.target.closest('[data-task-id]');
-      const taskId = Number(parentTask.dataset.taskId);
-      taskManager.deleteTask(taskId);
-      taskManager.save();
-      taskManager.render();
-    }
   });
 
-  // ---------- Filtro de la lista ----------
-  filter.addEventListener('change', () => taskManager.render());
+  // Un solo listener para todos los botones de las tarjetas
+  taskList.addEventListener('click', event => {
+    const button = event.target.closest('button');
+    if (!button) return;
 
-  // El render inicial ya se hace arriba, justo después de taskManager.load()
+    const taskId = Number(button.closest('[data-task-id]').dataset.taskId);
+    const task = taskManager.getTaskById(taskId);
+    if (!task) return;
+
+    if (button.classList.contains('edit-button')) {
+      startEdit(task);
+      return;
+    }
+
+    if (button.classList.contains('done-button')) {
+      taskManager.toggleTaskStatus(taskId);
+    } else if (button.classList.contains('delete-button')) {
+      if (!confirm(`¿Eliminar la tarea "${task.title}"?`)) return;
+      taskManager.deleteTask(taskId);
+    }
+
+    if (taskId === editingId) form.reset();
+    saveAndRender();
+  });
+
+  filter.addEventListener('change', () => taskManager.render());
 })();
